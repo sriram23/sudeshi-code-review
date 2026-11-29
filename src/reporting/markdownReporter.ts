@@ -1,61 +1,116 @@
+import { extname } from 'node:path';
 import type { ReviewResult } from '../review/reviewEngine.js';
+import { createReportSummary, getRuleRemediation } from './reportMetadata.js';
+
+const EVIDENCE_LANGUAGES: Record<string, string> = {
+  '.tsx': 'tsx',
+  '.ts': 'ts',
+  '.jsx': 'jsx',
+  '.js': 'js',
+  '.mjs': 'js',
+  '.cjs': 'js',
+  '.json': 'json',
+  '.html': 'html',
+  '.css': 'css',
+  '.scss': 'scss',
+};
+
+function getEvidenceLanguage(file: string): string {
+  return EVIDENCE_LANGUAGES[extname(file).toLowerCase()] ?? 'text';
+}
+
+function getCodeFence(evidence: string): string {
+  const backtickRuns = evidence.match(/`+/g) ?? [];
+  const longestRun = backtickRuns.reduce(
+    (longest, run) => Math.max(longest, run.length),
+    0,
+  );
+
+  return '`'.repeat(Math.max(3, longestRun + 1));
+}
+
+function formatEvidence(evidence: string, file: string): string {
+  const fence = getCodeFence(evidence);
+  const language = getEvidenceLanguage(file);
+
+  return `${fence}${language}\n${evidence}\n${fence}`;
+}
 
 export function generateMarkdownReport(result: ReviewResult): string {
-  const highCount = result.findings.filter(
-    (finding) => finding.severity === 'high',
-  ).length;
-  const mediumCount = result.findings.filter(
-    (finding) => finding.severity === 'medium',
-  ).length;
-  const lowCount = result.findings.filter(
-    (finding) => finding.severity === 'low',
-  ).length;
+  const summary = createReportSummary(result);
 
-  const summary = [
+  const summaryLines = [
     '## Summary',
     '',
-    `- Files scanned: ${result.filesScanned}`,
-    `- Total findings: ${result.findings.length}`,
-    `- High severity: ${highCount}`,
-    `- Medium severity: ${mediumCount}`,
-    `- Low severity: ${lowCount}`,
-  ].join('\n');
+    `- Files scanned: ${summary.filesScanned}`,
+    `- Total findings: ${summary.totalFindings}`,
+    `- High severity: ${summary.severityCounts.high}`,
+    `- Medium severity: ${summary.severityCounts.medium}`,
+    `- Low severity: ${summary.severityCounts.low}`,
+    '',
+    '### Findings by rule',
+    ...(summary.ruleCounts.length > 0
+      ? summary.ruleCounts.map(({ rule, count }) => `- \`${rule}\`: ${count}`)
+      : ['- None']),
+  ];
 
-  const findings = result.findings
-    .map((finding) => {
-      const sections = [
-        `### ${finding.severity.toUpperCase()} - ${finding.file}:${finding.line}`,
-        finding.message,
-        `**Rule confidence:** ${Math.round(finding.confidence * 100)}%`,
-      ];
+  const findings = result.findings.map((finding) => {
+    const remediation = getRuleRemediation(finding.rule);
 
-      if (finding.evidence) {
-        sections.push(
-          `**Evidence:**\n\n\`\`\`tsx\n${finding.evidence}\n\`\`\``,
-        );
-      }
+    const sections = [
+      `### ${finding.severity.toUpperCase()} · ${finding.rule}`,
+      `**Location:** \`${finding.file}:${finding.line}\``,
+      `**Explanation:**\n\n${finding.message}`,
+      `**Rule confidence:** ${Math.round(finding.confidence * 100)}%`,
+    ];
 
-      if (finding.aiReview) {
-        sections.push(
-          [
-            '### AI Review',
-            `- **Valid finding:** ${finding.aiReview.valid}`,
-            `- **AI confidence:** ${Math.round(finding.aiReview.confidence * 100)}%`,
-            `- **Reason:** ${finding.aiReview.reason}`,
-            `- **Recommendation:** ${finding.aiReview.recommendation}`,
-            `- **Assessment:** ${
-              finding.aiReview.valid ? 'Valid finding' : 'False positive'
-            }`,
-          ].join('\n'),
-        );
-      }
+    if (finding.evidence) {
+      sections.push(
+        `**Evidence:**\n\n${formatEvidence(finding.evidence, finding.file)}`,
+      );
+    }
 
-      return sections.join('\n\n');
-    })
-    .join('\n\n');
+    sections.push(
+      `**Recommended remediation:**\n\n${
+        remediation ??
+        'No rule-specific remediation guidance is available for this rule.'
+      }`,
+    );
+
+    if (finding.aiReview) {
+      sections.push(
+        [
+          '#### AI Review',
+          `- **Valid finding:** ${finding.aiReview.valid}`,
+          `- **AI confidence:** ${Math.round(finding.aiReview.confidence * 100)}%`,
+          `- **Reason:** ${finding.aiReview.reason}`,
+          `- **Recommendation:** ${finding.aiReview.recommendation}`,
+          `- **Assessment:** ${
+            finding.aiReview.valid ? 'Valid finding' : 'False positive'
+          }`,
+        ].join('\n'),
+      );
+    }
+
+    return sections.join('\n\n');
+  });
 
   const findingsSection =
-    result.findings.length === 0 ? 'No findings detected.' : findings;
+    findings.length > 0
+      ? findings.join('\n\n')
+      : [
+          'No supported patterns were detected by the current rules.',
+          '',
+          'This is not a comprehensive security assessment and does not establish that the repository is secure.',
+        ].join('\n');
 
-  return `# Sudeshi Code Review\n\n${summary}\n\n${findingsSection}`;
+  return [
+    '# Sudeshi Code Review',
+    '',
+    ...summaryLines,
+    '',
+    '## Findings',
+    '',
+    findingsSection,
+  ].join('\n');
 }
