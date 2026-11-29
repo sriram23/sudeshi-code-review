@@ -1,2 +1,4 @@
 dist
 node_modules
+
+test-fixtures/rule-lab/fixtures/**
