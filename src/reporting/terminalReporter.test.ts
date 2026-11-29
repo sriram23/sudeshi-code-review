@@ -381,6 +381,10 @@ describe('generateTerminalReport', () => {
     );
 
     expect(report).toContain('\u001b[');
+
+    // Verify that the severity label itself receives its expected styling.
+    expect(report).toContain('\u001b[1m\u001b[31mHIGH\u001b[0m');
+
     expect(stripAnsi(report)).toContain('dangerous-html');
     expect(stripAnsi(report)).toContain('Recommended remediation:');
   });
