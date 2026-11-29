@@ -1,0 +1,121 @@
+{
+  "title": "Sudeshi Code Review deterministic-rule test lab",
+  "rule_scope": ["dangerous-html", "hardcoded-secret", "unsafe-link"],
+  "important": [
+    "Expected results describe deterministic rule matches, not proof of exploitability.",
+    "AI assessment is optional and may classify deterministic findings as valid, false positive, or uncertain.",
+    "A safe/no-finding case is a test of the current rule's recognition boundary, not a guarantee of application security.",
+    "The combination matrix covers all 8 presence/absence combinations across the three rules.",
+    "Expected findings are recorded as 1-based source line numbers for each rule.",
+    "The unsafe-link tab/newline fixture uses JavaScript escape sequences so the parsed string contains both an actual tab and line feed."
+  ],
+  "combination_matrix": {
+    "H": "dangerous-html",
+    "S": "hardcoded-secret",
+    "L": "unsafe-link",
+    "files": [
+      "fixtures/combinations/combo-H0-S0-L0.tsx",
+      "fixtures/combinations/combo-H0-S0-L1.tsx",
+      "fixtures/combinations/combo-H0-S1-L0.tsx",
+      "fixtures/combinations/combo-H0-S1-L1.tsx",
+      "fixtures/combinations/combo-H1-S0-L0.tsx",
+      "fixtures/combinations/combo-H1-S0-L1.tsx",
+      "fixtures/combinations/combo-H1-S1-L0.tsx",
+      "fixtures/combinations/combo-H1-S1-L1.tsx"
+    ]
+  },
+  "expected_findings_by_file": {
+    "fixtures/dangerous-html/01-untrusted-variable.tsx": {
+      "dangerous-html": [4]
+    },
+    "fixtures/dangerous-html/02-function-result.tsx": {
+      "dangerous-html": [8]
+    },
+    "fixtures/dangerous-html/03-safe-static-jsonld.tsx": {},
+    "fixtures/dangerous-html/04-jsonld-script-terminator.tsx": {
+      "dangerous-html": [12]
+    },
+    "fixtures/dangerous-html/05-static-html-string-still-reported.tsx": {
+      "dangerous-html": [5]
+    },
+    "fixtures/dangerous-html/06-jsonld-nonliteral-value.tsx": {
+      "dangerous-html": [13]
+    },
+    "fixtures/hardcoded-secret/01-variable-api-key.ts": {
+      "hardcoded-secret": [2]
+    },
+    "fixtures/hardcoded-secret/02-object-password.ts": {
+      "hardcoded-secret": [2]
+    },
+    "fixtures/hardcoded-secret/03-computed-client-secret.ts": {
+      "hardcoded-secret": [2]
+    },
+    "fixtures/hardcoded-secret/04-credentialed-database-url.ts": {
+      "hardcoded-secret": [2]
+    },
+    "fixtures/hardcoded-secret/05-database-url-without-credentials.ts": {},
+    "fixtures/hardcoded-secret/06-environment-variable.ts": {},
+    "fixtures/hardcoded-secret/07-placeholder-is-still-reported.ts": {
+      "hardcoded-secret": [2]
+    },
+    "fixtures/hardcoded-secret/08-unmatched-name.ts": {},
+    "fixtures/hardcoded-secret/09-secret-name-empty-string.ts": {},
+    "fixtures/unsafe-link/01-direct-javascript-href.tsx": {
+      "unsafe-link": [4]
+    },
+    "fixtures/unsafe-link/02-expression-javascript-href.tsx": {
+      "unsafe-link": [4]
+    },
+    "fixtures/unsafe-link/03-variable-javascript-href.tsx": {
+      "unsafe-link": [6]
+    },
+    "fixtures/unsafe-link/04-parenthesized-href.tsx": {
+      "unsafe-link": [6]
+    },
+    "fixtures/unsafe-link/05-tab-newline-normalization.tsx": {
+      "unsafe-link": [4]
+    },
+    "fixtures/unsafe-link/06-safe-https-and-relative.tsx": {},
+    "fixtures/unsafe-link/07-dynamic-call-not-traced.tsx": {},
+    "fixtures/unsafe-link/08-parameter-shadowing.tsx": {},
+    "fixtures/mixed/01-all-three-rules.tsx": {
+      "dangerous-html": [10],
+      "hardcoded-secret": [3],
+      "unsafe-link": [9]
+    },
+    "fixtures/mixed/02-safe-control.tsx": {},
+    "fixtures/mixed/03-two-rules-one-safe.tsx": {
+      "dangerous-html": [10],
+      "hardcoded-secret": [3]
+    }
+  },
+  "combination_expected": {
+    "fixtures/combinations/combo-H0-S0-L0.tsx": {},
+    "fixtures/combinations/combo-H0-S0-L1.tsx": {
+      "unsafe-link": [11]
+    },
+    "fixtures/combinations/combo-H0-S1-L0.tsx": {
+      "hardcoded-secret": [4]
+    },
+    "fixtures/combinations/combo-H0-S1-L1.tsx": {
+      "hardcoded-secret": [4],
+      "unsafe-link": [11]
+    },
+    "fixtures/combinations/combo-H1-S0-L0.tsx": {
+      "dangerous-html": [12]
+    },
+    "fixtures/combinations/combo-H1-S0-L1.tsx": {
+      "dangerous-html": [12],
+      "unsafe-link": [11]
+    },
+    "fixtures/combinations/combo-H1-S1-L0.tsx": {
+      "dangerous-html": [12],
+      "hardcoded-secret": [4]
+    },
+    "fixtures/combinations/combo-H1-S1-L1.tsx": {
+      "dangerous-html": [12],
+      "hardcoded-secret": [4],
+      "unsafe-link": [11]
+    }
+  }
+}
