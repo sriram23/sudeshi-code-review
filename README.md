@@ -96,6 +96,19 @@ $env:NO_COLOR = "1"
 sudeshi-code-review "C:\path\to\repository"
 ```
 
+### Understanding findings and AI assessments
+
+Reports begin with a summary of files scanned, total findings, severity counts, and findings grouped by rule. Markdown and terminal reports separate the deterministic rule-engine result from any optional AI assessment. Each finding includes the rule, severity, source location, explanation, rule confidence, available source evidence, and recommended remediation.
+
+- **Rule confidence** describes confidence in the deterministic rule match. It does not prove that the code is exploitable or that an attacker controls the value.
+- **Severity** describes the potential impact associated with the matched pattern. It is not a confirmation that an exploitable vulnerability exists.
+- **AI Assessment (Advisory)** appears separately when an AI assessment is available. It may include the AI assessment, AI confidence, reason, and recommendation. Treat this as additional context, not as a replacement for source-code review.
+- **Not performed** means no AI assessment is available for a finding that requires AI review. The deterministic finding remains unchanged; this status does not mean the finding is safe or has been cleared.
+
+Verify findings against the source code and application context before taking action. AI assessments can be inaccurate and must remain advisory.
+
+JSON output continues to serialize the review result using its existing structure. Presentation-only summaries and remediation text shown in Markdown and terminal reports are not added to the JSON output contract.
+
 ## Optional AI-assisted review
 
 AI review is optional. Without `SARVAM_API_KEY`, the CLI uses its deterministic rules.
