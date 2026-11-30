@@ -4,7 +4,27 @@ Notable user-facing changes are documented here.
 
 ## [Unreleased]
 
-Changes after v1.2.0 will be recorded here.
+Changes after v1.3.0 will be recorded here.
+
+## [1.3.0] - 2026-11-30
+
+### Security detection and regression coverage
+
+- Corrected module-level declaration resolution for the narrowly scoped static JSON-LD exemption in the `dangerous-html` rule.
+- Corrected whitespace normalization for statically identifiable `javascript:` values in JSX link targets, with regression coverage for whitespace edge cases.
+- Added a 34-fixture deterministic rule test lab covering the three existing rules, mixed-rule cases, and safe controls. The fixture lab is a regression suite, not an independent accuracy benchmark.
+
+### Reporting
+
+- Added shared report summaries with scanned-file totals, total findings, severity counts, and findings grouped by rule.
+- Improved Markdown and terminal reports with clearer deterministic finding sections, source locations, evidence, rule confidence, and remediation guidance.
+- Separated optional AI assessments into an explicitly advisory section, including a clear `Not performed` state when an assessment is unavailable for a finding that requires AI review.
+- Clarified that deterministic rule confidence and AI confidence do not establish exploitability or prove a finding is a false positive.
+
+### Compatibility
+
+- Preserved the existing JSON report structure. Reporting-only summary and remediation metadata are not added to the serialized review result.
+- Added regression coverage for reporter compatibility and for ensuring report generation does not mutate review results.
 
 ## [1.2.0] - 2026-11-05
 
