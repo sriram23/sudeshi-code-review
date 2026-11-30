@@ -4,7 +4,7 @@ import globals from 'globals';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**'],
+    ignores: ['dist/**', 'test-fixtures/rule-lab/fixtures/**'],
   },
   {
     files: ['**/*.{js,mjs,cjs,ts,mts,cts}'],
