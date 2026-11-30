@@ -150,6 +150,8 @@ describe('ReviewEngine', () => {
       requiresAIReview: true,
     };
 
+    const originalFinding = structuredClone(finding);
+
     const analyze = vi.fn().mockResolvedValue({
       valid: true,
       severity: 'medium',
@@ -182,12 +184,8 @@ describe('ReviewEngine', () => {
       findings: [finding],
     });
 
-    expect(result.findings[0]).toMatchObject({
-      id: finding.id,
-      severity: 'high',
-      confidence: 1,
-      evidence: finding.evidence,
-      message: finding.message,
+    expect(result.findings[0]).toEqual({
+      ...finding,
       aiReview: {
         valid: true,
         severity: 'medium',
@@ -196,6 +194,15 @@ describe('ReviewEngine', () => {
         recommendation: 'Verify that sanitization occurs before rendering.',
       },
     });
+
+    // The AI assessment must not modify the caller's original finding.
+    expect(finding).toEqual(originalFinding);
+
+    // The deterministic result must remain unchanged.
+    expect(result.findings[0]?.severity).toBe('high');
+    expect(result.findings[0]?.confidence).toBe(1);
+    expect(result.findings[0]?.rule).toBe('dangerous-html');
+    expect(result.findings[0]?.message).toBe('dangerouslySetInnerHTML is used');
   });
 
   it('preserves the finding and records an AI-identified false positive', async () => {

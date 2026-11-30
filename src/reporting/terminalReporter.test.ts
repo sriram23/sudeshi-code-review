@@ -338,7 +338,7 @@ describe('generateTerminalReport', () => {
     );
   });
 
-  it('keeps AI review separate from deterministic remediation', () => {
+  it('keeps AI assessment separate from deterministic remediation', () => {
     const report = generateTerminalReport(
       {
         findings: [
@@ -360,14 +360,94 @@ describe('generateTerminalReport', () => {
 
     expect(report).toContain('Recommended remediation:');
     expect(report).toContain('not proof that the value is a live credential');
-
-    expect(report).toContain('AI REVIEW (ADVISORY)');
+    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).toContain('AI ASSESSMENT (ADVISORY)');
     expect(report).toContain('Assessment:');
-    expect(report).toContain('Possible false positive');
+    expect(report).toContain('AI considers this a possible false positive');
     expect(report).toContain('AI confidence');
     expect(report).toContain('85%');
     expect(report).toContain('The value appears to be a placeholder.');
     expect(report).toContain('AI recommendation:');
+    expect(report).toContain('Limitations:');
+
+    const normalizedReport = report.replace(/\s+/g, ' ');
+    expect(normalizedReport).toContain(
+      'does not prove that a finding is exploitable or a false positive',
+    );
+  });
+
+  it('labels deterministic-only findings without implying an AI assessment', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [createFinding({ requiresAIReview: false })],
+        filesScanned: 1,
+        durationMs: 300,
+      },
+      { color: false },
+    );
+
+    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).not.toContain('AI ASSESSMENT (ADVISORY)');
+  });
+
+  it('labels AI-supported findings as an advisory assessment', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            aiReview: {
+              valid: true,
+              confidence: 0.75,
+              reason: 'The source supports the rule-engine finding.',
+              recommendation: 'Review the identified rendering path.',
+            },
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 300,
+      },
+      { color: false },
+    );
+
+    expect(report).toContain('AI ASSESSMENT (ADVISORY)');
+    expect(report).toContain('AI considers this a valid finding');
+    expect(report).toContain('75%');
+    expect(report).toContain('The source supports the rule-engine finding.');
+    expect(report).toContain('Review the identified rendering path.');
+  });
+
+  it('shows when a requested AI assessment was not performed', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            severity: 'high',
+            confidence: 0.9,
+            rule: 'dangerous-html',
+            message: 'Potentially dangerous HTML was detected.',
+            requiresAIReview: true,
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 300,
+      },
+      { color: false },
+    );
+
+    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).toContain('AI ASSESSMENT (ADVISORY)');
+    expect(report).toContain('Status:');
+    expect(report).toContain('Not performed');
+
+    const normalizedReport = report.replace(/\s+/g, ' ');
+
+    expect(normalizedReport).toContain(
+      'The deterministic rule-engine result remains unchanged',
+    );
+    expect(report).toContain('HIGH');
+    expect(report).toContain('90%');
+    expect(report).toContain('Potentially dangerous HTML was detected.');
+    expect(report).not.toContain('AI confidence');
   });
 
   it('adds ANSI colors when color output is enabled', () => {
