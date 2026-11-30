@@ -39,6 +39,9 @@ describe('markdownReporter', () => {
       ],
     });
 
+    expect(report).toContain('**Source:** Deterministic rule-engine finding');
+    expect(report).not.toContain('AI Assessment (Advisory)');
+
     expect(report).toContain('src/config.ts:12');
     expect(report).toContain('HIGH');
     expect(report).toContain('A hardcoded secret was detected.');
@@ -76,11 +79,41 @@ describe('markdownReporter', () => {
       ],
     });
 
-    expect(report).toContain('AI Review');
+    expect(report).toContain('AI Assessment (Advisory)');
+    expect(report).toContain('AI considers this a possible false positive');
+    expect(report).toContain('**AI confidence:** 95%');
     expect(report).toContain('The HTML is sanitized before rendering.');
     expect(report).toContain('Verify sanitization is consistently applied.');
+    expect(report).toContain(
+      'does not prove that a finding is exploitable or a false positive',
+    );
   });
-  it('clearly identifies findings marked as false positives by AI', async () => {
+
+  it('labels an AI-supported finding as an advisory assessment', async () => {
+    const { generateMarkdownReport } = await import('./markdownReporter.js');
+
+    const report = generateMarkdownReport({
+      filesScanned: 1,
+      durationMs: 100,
+      findings: [
+        createMarkdownFinding({
+          aiReview: {
+            valid: true,
+            confidence: 0.75,
+            reason: 'The source supports the rule-engine finding.',
+            recommendation: 'Review the identified rendering path.',
+          },
+        }),
+      ],
+    });
+
+    expect(report).toContain('AI considers this a valid finding');
+    expect(report).toContain('**AI confidence:** 75%');
+    expect(report).toContain('The source supports the rule-engine finding.');
+    expect(report).toContain('Review the identified rendering path.');
+  });
+
+  it('frames an AI rejection as a possible false positive', async () => {
     const { generateMarkdownReport } = await import('./markdownReporter.js');
 
     const report = generateMarkdownReport({
@@ -107,8 +140,40 @@ describe('markdownReporter', () => {
       ],
     });
 
-    expect(report).toContain('False positive');
+    expect(report).toContain('possible false positive');
   });
+
+  it('shows when a requested AI assessment was not performed', async () => {
+    const { generateMarkdownReport } = await import('./markdownReporter.js');
+
+    const report = generateMarkdownReport({
+      filesScanned: 1,
+      durationMs: 100,
+      findings: [
+        createMarkdownFinding({
+          severity: 'high',
+          confidence: 0.9,
+          rule: 'dangerous-html',
+          message: 'Potentially dangerous HTML was detected.',
+          requiresAIReview: true,
+        }),
+      ],
+    });
+
+    expect(report).toContain('Deterministic rule-engine finding');
+    expect(report).toContain('**Status:** Not performed');
+
+    const normalizedReport = report.replace(/\s+/g, ' ');
+
+    expect(normalizedReport).toContain(
+      'The deterministic rule-engine result remains unchanged',
+    );
+    expect(report).toContain('### HIGH · dangerous-html');
+    expect(report).toContain('**Rule confidence:** 90%');
+    expect(report).toContain('Potentially dangerous HTML was detected.');
+    expect(report).not.toContain('**AI confidence:**');
+  });
+
   it('includes a summary of scanned files and total findings', async () => {
     const { generateMarkdownReport } = await import('./markdownReporter.js');
 
@@ -287,7 +352,7 @@ describe('markdownReporter', () => {
     });
 
     expect(report).toContain(
-      '### HIGH · dangerous-html\n\n**Location:** `src/UnsafePreview.tsx:7`\n\n**Explanation:**\n\nPotentially unsafe HTML rendering.',
+      '### HIGH · dangerous-html\n\n**Source:** Deterministic rule-engine finding\n\n**Location:** `src/UnsafePreview.tsx:7`\n\n**Explanation:**\n\nPotentially unsafe HTML rendering.',
     );
     expect(report).not.toContain('rendering.;');
     expect(report).toContain('**Rule confidence:** 85%');

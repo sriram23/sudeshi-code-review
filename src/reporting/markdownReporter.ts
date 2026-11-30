@@ -59,6 +59,7 @@ export function generateMarkdownReport(result: ReviewResult): string {
 
     const sections = [
       `### ${finding.severity.toUpperCase()} · ${finding.rule}`,
+      '**Source:** Deterministic rule-engine finding',
       `**Location:** \`${finding.file}:${finding.line}\``,
       `**Explanation:**\n\n${finding.message}`,
       `**Rule confidence:** ${Math.round(finding.confidence * 100)}%`,
@@ -80,14 +81,24 @@ export function generateMarkdownReport(result: ReviewResult): string {
     if (finding.aiReview) {
       sections.push(
         [
-          '#### AI Review',
-          `- **Valid finding:** ${finding.aiReview.valid}`,
+          '#### AI Assessment (Advisory)',
+          `- **Assessment:** ${
+            finding.aiReview.valid
+              ? 'AI considers this a valid finding'
+              : 'AI considers this a possible false positive'
+          }`,
           `- **AI confidence:** ${Math.round(finding.aiReview.confidence * 100)}%`,
           `- **Reason:** ${finding.aiReview.reason}`,
           `- **Recommendation:** ${finding.aiReview.recommendation}`,
-          `- **Assessment:** ${
-            finding.aiReview.valid ? 'Valid finding' : 'False positive'
-          }`,
+          '- **Limitations:** This AI assessment is advisory only. It does not prove that a finding is exploitable or a false positive. Verify it against the source code and application context.',
+        ].join('\n'),
+      );
+    } else if (finding.requiresAIReview) {
+      sections.push(
+        [
+          '#### AI Assessment (Advisory)',
+          '- **Status:** Not performed',
+          '- No AI assessment is available for this finding. The deterministic rule-engine result remains unchanged; review it using the evidence and remediation guidance above.',
         ].join('\n'),
       );
     }

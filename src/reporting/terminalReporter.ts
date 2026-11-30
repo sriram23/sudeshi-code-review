@@ -279,6 +279,18 @@ export function generateTerminalReport(
 
     lines.push('');
     appendHeading(lines, `FINDING ${index + 1}`, width, color);
+    appendHeading(
+      lines,
+      'DETERMINISTIC FINDING (RULE-ENGINE RESULT)',
+      width,
+      color,
+    );
+
+    appendWrapped(
+      lines,
+      'The following result comes from the deterministic rule engine.',
+      width,
+    );
 
     appendHeading(lines, 'Severity:', width, color);
 
@@ -319,11 +331,11 @@ export function generateTerminalReport(
 
     if (finding.aiReview) {
       const assessment = finding.aiReview.valid
-        ? 'Valid finding'
-        : 'Possible false positive';
+        ? 'AI considers this a valid finding'
+        : 'AI considers this a possible false positive';
 
       lines.push('');
-      appendHeading(lines, 'AI REVIEW (ADVISORY)', width, color);
+      appendHeading(lines, 'AI ASSESSMENT (ADVISORY)', width, color);
 
       appendSection(lines, 'Assessment', assessment, width, color);
 
@@ -343,6 +355,23 @@ export function generateTerminalReport(
         finding.aiReview.recommendation,
         width,
         color,
+      );
+
+      appendSection(
+        lines,
+        'Limitations',
+        'This AI assessment is advisory only. It does not prove that a finding is exploitable or a false positive. Verify it against the source code and application context.',
+        width,
+        color,
+      );
+    } else if (finding.requiresAIReview) {
+      lines.push('');
+      appendHeading(lines, 'AI ASSESSMENT (ADVISORY)', width, color);
+      appendSection(lines, 'Status', 'Not performed', width, color);
+      appendWrapped(
+        lines,
+        'No AI assessment is available for this finding. The deterministic rule-engine result remains unchanged; review it using the evidence and remediation guidance above.',
+        width,
       );
     }
   });
