@@ -39,6 +39,9 @@ describe('markdownReporter', () => {
       ],
     });
 
+    expect(report).toContain('**Source:** Deterministic rule-engine finding');
+    expect(report).not.toContain('AI Assessment (Advisory)');
+
     expect(report).toContain('src/config.ts:12');
     expect(report).toContain('HIGH');
     expect(report).toContain('A hardcoded secret was detected.');
