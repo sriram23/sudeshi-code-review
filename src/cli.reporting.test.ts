@@ -1,0 +1,225 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Finding } from './analyzer/finding.js';
+import { describe, expect, it, vi } from 'vitest';
+import { runCLI } from './cli.js';
+
+function overrideTTY(stream: NodeJS.WriteStream, value: boolean): () => void {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(stream, 'isTTY');
+
+  Object.defineProperty(stream, 'isTTY', {
+    configurable: true,
+    value,
+  });
+
+  return () => {
+    if (originalDescriptor) {
+      Object.defineProperty(stream, 'isTTY', originalDescriptor);
+    } else {
+      Reflect.deleteProperty(stream, 'isTTY');
+    }
+  };
+}
+
+function captureOutput(stdoutIsTTY: boolean) {
+  const restoreStdoutTTY = overrideTTY(process.stdout, stdoutIsTTY);
+  const restoreStderrTTY = overrideTTY(process.stderr, false);
+
+  const stdoutWrite = vi
+    .spyOn(process.stdout, 'write')
+    .mockImplementation(() => true);
+
+  const stderrWrite = vi
+    .spyOn(process.stderr, 'write')
+    .mockImplementation(() => true);
+
+  return {
+    getOutput(): string {
+      return stdoutWrite.mock.calls.map(([chunk]) => String(chunk)).join('');
+    },
+
+    restore(): void {
+      stdoutWrite.mockRestore();
+      stderrWrite.mockRestore();
+      restoreStdoutTTY();
+      restoreStderrTTY();
+    },
+  };
+}
+
+function createEmptyRepository(): string {
+  return mkdtempSync(join(tmpdir(), 'sudeshi-cli-reporting-'));
+}
+
+function createMultiFindingRepository(): {
+  repositoryPath: string;
+  filePaths: string[];
+} {
+  const repositoryPath = createEmptyRepository();
+  const sourceDirectory = join(repositoryPath, 'src');
+
+  mkdirSync(sourceDirectory, { recursive: true });
+
+  const filePaths = ['src/App.tsx', 'src/Link.tsx'];
+
+  writeFileSync(
+    join(repositoryPath, filePaths[0]!),
+    'export function App() { return <div />; }\n',
+  );
+
+  writeFileSync(
+    join(repositoryPath, filePaths[1]!),
+    'export function Link() { return <a href="#" />; }\n',
+  );
+
+  return {
+    repositoryPath,
+    filePaths,
+  };
+}
+
+function createFindings(): Finding[] {
+  return [
+    {
+      id: 'finding-dangerous-html',
+      category: 'security',
+      severity: 'high',
+      confidence: 1,
+      file: 'src/App.tsx',
+      line: 12,
+      rule: 'dangerous-html',
+      message: 'Potentially dangerous HTML',
+      evidence: 'dangerouslySetInnerHTML={{ __html: content }}',
+      requiresAIReview: false,
+    },
+    {
+      id: 'finding-unsafe-link',
+      category: 'security',
+      severity: 'medium',
+      confidence: 0.95,
+      file: 'src/Link.tsx',
+      line: 24,
+      rule: 'unsafe-link',
+      message: 'A javascript: URL was detected.',
+      evidence: 'href="javascript:alert(1)"',
+      requiresAIReview: false,
+    },
+  ];
+}
+
+function createMultiFindingDependencies(filePaths: string[]) {
+  return {
+    scanRepository: vi.fn().mockResolvedValue(filePaths),
+    analyze: vi.fn().mockReturnValue(createFindings()),
+  };
+}
+
+describe('CLI reporting compatibility', () => {
+  it('selects Markdown output by default when stdout is not a TTY', async () => {
+    const repositoryPath = createEmptyRepository();
+    const captured = captureOutput(false);
+
+    try {
+      await runCLI([repositoryPath], {
+        scanRepository: vi.fn().mockResolvedValue([]),
+        analyze: vi.fn().mockReturnValue([]),
+      });
+
+      const output = captured.getOutput();
+
+      expect(output).toContain('# Sudeshi Code Review');
+      expect(output).toContain('No supported patterns were detected');
+      expect(output).not.toContain('SUDESHI CODE REVIEW');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('selects Markdown output when explicitly requested', async () => {
+    const { repositoryPath, filePaths } = createMultiFindingRepository();
+    const captured = captureOutput(false);
+
+    try {
+      await runCLI(
+        [repositoryPath, '--format', 'markdown'],
+        createMultiFindingDependencies(filePaths),
+      );
+
+      const output = captured.getOutput();
+
+      expect(output).toContain('# Sudeshi Code Review');
+      expect(output).toContain('dangerous-html');
+      expect(output).toContain('unsafe-link');
+      expect(output).not.toContain('SUDESHI CODE REVIEW');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('selects terminal output by default when stdout is a TTY', async () => {
+    const { repositoryPath, filePaths } = createMultiFindingRepository();
+    const captured = captureOutput(true);
+
+    try {
+      await runCLI([repositoryPath], createMultiFindingDependencies(filePaths));
+
+      const output = captured.getOutput();
+
+      expect(output).toContain('SUDESHI CODE REVIEW');
+      expect(output).toContain('FINDING 1');
+      expect(output).toContain('FINDING 2');
+      expect(output).toContain('dangerous-html');
+      expect(output).toContain('unsafe-link');
+      expect(output).not.toContain('# Sudeshi Code Review');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps explicit JSON output when stdout is a TTY', async () => {
+    const { repositoryPath, filePaths } = createMultiFindingRepository();
+    const captured = captureOutput(true);
+
+    try {
+      await runCLI(
+        [repositoryPath, '--format', 'json'],
+        createMultiFindingDependencies(filePaths),
+      );
+
+      const output = captured.getOutput();
+      const parsed = JSON.parse(output) as {
+        findings: Array<Record<string, unknown>>;
+        filesScanned: number;
+        durationMs: number;
+        [key: string]: unknown;
+      };
+
+      expect(parsed.filesScanned).toBe(2);
+      expect(parsed.findings).toHaveLength(2);
+      expect(parsed.findings[0]?.rule).toBe('dangerous-html');
+      expect(parsed.findings[1]?.rule).toBe('unsafe-link');
+
+      expect(Object.keys(parsed).sort()).toEqual(
+        ['findings', 'filesScanned', 'durationMs'].sort(),
+      );
+
+      expect(parsed).not.toHaveProperty('severityCounts');
+      expect(parsed).not.toHaveProperty('ruleCounts');
+      expect(parsed).not.toHaveProperty('remediation');
+
+      for (const finding of parsed.findings) {
+        expect(finding).not.toHaveProperty('remediation');
+      }
+
+      expect(output).not.toContain('SUDESHI CODE REVIEW');
+      expect(output).not.toContain('# Sudeshi Code Review');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+});
