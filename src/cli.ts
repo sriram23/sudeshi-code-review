@@ -179,7 +179,11 @@ export async function runCLI(
   }
 
   if (process.stdout.isTTY) {
-    process.stdout.write(`${generateTerminalReport(result)}\n`);
+    process.stdout.write(
+      `${generateTerminalReport(result, {
+        aiReviewConfigured: Boolean(reviewEngine),
+      })}\n`,
+    );
   } else {
     process.stdout.write(`${generateMarkdownReport(result)}\n`);
   }
