@@ -343,7 +343,12 @@ export function generateTerminalReport(
 
     lines.push('');
     appendFindingHeading(lines, finding.severity, finding.rule, width, color);
-    appendWrapped(lines, `${finding.file}:${finding.line}`, width, '  ');
+    appendWrapped(
+      lines,
+      `${sanitizeTerminalSingleLine(finding.file)}:${finding.line}`,
+      width,
+      '  ',
+    );
 
     appendSection(lines, 'Explanation', finding.message, width);
 

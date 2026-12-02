@@ -394,6 +394,27 @@ describe('generateTerminalReport', () => {
     );
   });
 
+  it('renders newlines in finding paths as visible escapes without affecting evidence', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            file: 'src/unsafe\nname.ts',
+            line: 42,
+            evidence: 'first evidence line\nsecond evidence line',
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: false, width: 100 },
+    );
+
+    expect(report).toContain('src/unsafe\\x0Aname.ts:42');
+    expect(report).not.toContain('src/unsafe\nname.ts:42');
+    expect(report).toContain('first evidence line\n    second evidence line');
+  });
+
   it('keeps every rendered line within a narrow configured width', () => {
     const report = generateTerminalReport(
       {
