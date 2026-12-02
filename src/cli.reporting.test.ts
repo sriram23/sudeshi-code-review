@@ -48,6 +48,11 @@ function captureOutput(stdoutIsTTY: boolean) {
   };
 }
 
+function stripAnsi(value: string): string {
+  // eslint-disable-next-line no-control-regex -- Match ANSI styling sequences.
+  return value.replace(new RegExp('\\x1B\\[[0-9;]*m', 'g'), '');
+}
+
 function createEmptyRepository(): string {
   return mkdtempSync(join(tmpdir(), 'sudeshi-cli-reporting-'));
 }
@@ -167,13 +172,14 @@ describe('CLI reporting compatibility', () => {
       await runCLI([repositoryPath], createMultiFindingDependencies(filePaths));
 
       const output = captured.getOutput();
+      const plainOutput = stripAnsi(output);
 
-      expect(output).toContain('SUDESHI CODE REVIEW');
-      expect(output).toContain('FINDING 1');
-      expect(output).toContain('FINDING 2');
-      expect(output).toContain('dangerous-html');
-      expect(output).toContain('unsafe-link');
-      expect(output).not.toContain('# Sudeshi Code Review');
+      expect(plainOutput).toContain('SUDESHI CODE REVIEW');
+      expect(plainOutput).toContain('[HIGH] dangerous-html');
+      expect(plainOutput).toContain('[MEDIUM] unsafe-link');
+      expect(plainOutput).toContain('dangerous-html');
+      expect(plainOutput).toContain('unsafe-link');
+      expect(plainOutput).not.toContain('# Sudeshi Code Review');
     } finally {
       captured.restore();
       rmSync(repositoryPath, { recursive: true, force: true });

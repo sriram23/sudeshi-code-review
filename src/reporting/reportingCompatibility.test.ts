@@ -70,8 +70,8 @@ describe('reporting compatibility', () => {
     });
 
     expect(terminalReport).toContain('SUDESHI CODE REVIEW');
-    expect(terminalReport).toContain('FINDING 1');
-    expect(terminalReport).toContain('FINDING 2');
+    expect(terminalReport).toContain('[HIGH] dangerous-html');
+    expect(terminalReport).toContain('[MEDIUM] unsafe-link');
     expect(result).toEqual(original);
   });
 

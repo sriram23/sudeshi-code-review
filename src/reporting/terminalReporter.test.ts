@@ -48,7 +48,7 @@ function reconstructEvidence(report: string): string {
   const evidenceContentStart = evidenceStart + 'Evidence:\n'.length;
 
   const remediationStart = report.indexOf(
-    '\nRecommended remediation:',
+    '\n  Recommended action:',
     evidenceContentStart,
   );
 
@@ -74,6 +74,137 @@ function reconstructEvidence(report: string): string {
 }
 
 describe('generateTerminalReport', () => {
+  it.each([80, 100, 120])('keeps the divider within %i columns', (width) => {
+    const report = generateTerminalReport(
+      { findings: [], filesScanned: 2, durationMs: 40 },
+      { color: false, width },
+    );
+    const dividerLines = report.split('\n').filter((line) => /^─+$/.test(line));
+    expect(dividerLines.length).toBeGreaterThan(0);
+    expect(dividerLines.every((line) => line.length <= width)).toBe(true);
+    expect(new Set(dividerLines.map((line) => line.length)).size).toBe(1);
+  });
+
+  it('reports disabled AI review once, including for empty results', () => {
+    for (const findings of [
+      [],
+      [
+        createFinding({ requiresAIReview: true }),
+        createFinding({ id: 'two', requiresAIReview: true }),
+      ],
+    ]) {
+      const report = generateTerminalReport(
+        { findings, filesScanned: 1, durationMs: 50 },
+        { color: false, aiReviewConfigured: false },
+      );
+      expect(report.match(/AI review was not configured/g)).toHaveLength(1);
+      expect(report).not.toContain('Status: Not performed');
+    }
+  });
+
+  it('retains per-finding skipped statuses when configured AI review ran', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({ requiresAIReview: true }),
+          createFinding({
+            id: 'assessed',
+            requiresAIReview: true,
+            aiReview: {
+              valid: true,
+              confidence: 0.8,
+              reason: 'Reviewed',
+              recommendation: 'Verify',
+            },
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 50,
+      },
+      { color: false, aiReviewConfigured: true },
+    );
+    expect(report).toContain('AI ASSESSMENT (ADVISORY)');
+    expect(report).toContain('Status: Not performed');
+    expect(report).toContain('AI considers this a valid finding');
+    expect(report).not.toContain('AI review was not configured');
+  });
+
+  it('wraps prose at spaces and splits long tokens only as needed', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            message: 'A string-prefix must remain intact in recommended text.',
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: false, width: 30 },
+    );
+    expect(report).toContain('string-prefix');
+    expect(report.split('\n').every((line) => line.length <= 30)).toBe(true);
+  });
+
+  it('sanitizes control characters in rule identifiers before rendering headings', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [createFinding({ rule: 'unsafe\u001b[31m\nrule' })],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: false, width: 80 },
+    );
+    expect(report).toContain('unsafe\\x1B[31m\\x0Arule');
+    expect(report).not.toContain('\u001b[31m');
+  });
+
+  it('keeps sanitized escape sequences intact when a rule heading wraps', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [createFinding({ rule: `${'a'.repeat(16)}\nend` })],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: false, width: 24 },
+    );
+    const lines = report.split('\n');
+    expect(report).toContain('\\x0A');
+    expect(lines.some((line) => line.includes('\\x0A'))).toBe(true);
+    expect(lines.every((line) => line.length <= 24)).toBe(true);
+    expect(
+      [...report].every((character) => {
+        const code = character.codePointAt(0) ?? 0;
+        return !(
+          code <= 0x08 ||
+          (code >= 0x0b && code <= 0x1f) ||
+          (code >= 0x7f && code <= 0x9f)
+        );
+      }),
+    ).toBe(true);
+  });
+
+  it('sanitizes multiline rule names in the summary and heading, preserving evidence lines', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            rule: 'custom-rule\nsecond-line',
+            evidence: 'first evidence line\nsecond evidence line',
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: false, width: 120 },
+    );
+
+    expect(report).toContain('By rule: custom-rule\\x0Asecond-line (1)');
+    expect(report).toContain('[HIGH] custom-rule\\x0Asecond-line');
+    expect(report).not.toContain('By rule: custom-rule\nsecond-line');
+    expect(report).toContain('first evidence line\n    second evidence line');
+  });
+
   it('renders an accurate summary and cautious wording for empty results', () => {
     const report = generateTerminalReport(
       {
@@ -85,13 +216,9 @@ describe('generateTerminalReport', () => {
     );
 
     expect(report).toContain('SUDESHI CODE REVIEW');
-    expect(report).toContain('Files scanned: 5');
-    expect(report).toContain('Total findings: 0');
-    expect(report).toContain('High: 0');
-    expect(report).toContain('Medium: 0');
-    expect(report).toContain('Low: 0');
-    expect(report).toContain('FINDINGS BY RULE');
-    expect(report).toContain('None');
+    expect(report).toContain('5 files · 0 findings · 1.25s');
+    expect(report).toContain('0 high · 0 medium · 0 low');
+    expect(report).toContain('By rule: none');
 
     expect(report).toContain(
       'No supported patterns were detected by the current rules.',
@@ -134,15 +261,12 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('Files scanned: 10');
-    expect(report).toContain('Total findings: 4');
-    expect(report).toContain('High: 2');
-    expect(report).toContain('Medium: 1');
-    expect(report).toContain('Low: 1');
+    expect(report).toContain('10 files · 4 findings');
+    expect(report).toContain('2 high · 1 medium · 1 low');
 
-    expect(report).toContain('dangerous-html: 2');
-    expect(report).toContain('hardcoded-secret: 1');
-    expect(report).toContain('unsafe-link: 1');
+    expect(report).toContain('dangerous-html (2)');
+    expect(report).toContain('hardcoded-secret (1)');
+    expect(report).toContain('unsafe-link (1)');
   });
 
   it('renders distinct finding fields and rule-specific remediation', () => {
@@ -161,15 +285,7 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('FINDING 1');
-
-    expect(report).toContain('Severity:');
-    expect(report).toContain('HIGH');
-
-    expect(report).toContain('Rule:');
-    expect(report).toContain('hardcoded-secret');
-
-    expect(report).toContain('Location:');
+    expect(report).toContain('[HIGH] hardcoded-secret');
     expect(report).toContain('src/example.ts:12');
 
     expect(report).toContain('Explanation:');
@@ -177,16 +293,20 @@ describe('generateTerminalReport', () => {
       'A secret-like identifier has a static string value.',
     );
 
-    expect(report).toContain('Confidence:');
+    expect(report).toContain('Rule confidence:');
     expect(report).toContain('100%');
 
     expect(report).toContain('Evidence:');
     expect(report).toContain("const apiKey = 'example';");
 
-    expect(report).toContain('Recommended remediation:');
-    expect(report).toContain('not proof that the value is a live credential');
-    expect(report).toContain('approved secret store');
-    expect(report).toContain('Rotate it if it was committed');
+    expect(report).toContain('Recommended action:');
+    expect(report.replace(/\s+/g, ' ')).toContain(
+      'not proof that the value is a live credential',
+    );
+    expect(report.replace(/\s+/g, ' ')).toContain('approved secret store');
+    expect(report.replace(/\s+/g, ' ')).toContain(
+      'Rotate it if it was committed',
+    );
   });
 
   it('keeps multiple findings separate and consistently structured', () => {
@@ -214,15 +334,15 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('FINDING 1');
-    expect(report).toContain('FINDING 2');
+    expect(report).toContain('[HIGH] dangerous-html');
+    expect(report).toContain('[MEDIUM] unsafe-link');
 
     expect(report).toContain('src/first.tsx:10');
     expect(report).toContain('src/second.tsx:20');
 
     expect(report).toContain('dangerous-html');
     expect(report).toContain('unsafe-link');
-    expect(report).toContain('Recommended remediation:');
+    expect(report).toContain('Recommended action:');
   });
 
   it('wraps long evidence without losing code, indentation, or line breaks', () => {
@@ -265,8 +385,9 @@ describe('generateTerminalReport', () => {
       { color: false, width: 32 },
     );
 
+    const headingStart = report.indexOf('[HIGH] dangerous-html');
     const locationBlock =
-      report.split('Location:\n')[1]?.split('\nExplanation:')[0] ?? '';
+      report.slice(headingStart).split('\n  Explanation:')[0] ?? '';
 
     expect(locationBlock.replace(/\s/g, '')).toContain(
       `${filePath}:42`.replace(/\s/g, ''),
@@ -333,7 +454,7 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain(
+    expect(report.replace(/\s+/g, ' ')).toContain(
       'No rule-specific remediation guidance is available for this rule.',
     );
   });
@@ -358,9 +479,11 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('Recommended remediation:');
-    expect(report).toContain('not proof that the value is a live credential');
-    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).toContain('Recommended action:');
+    expect(report.replace(/\s+/g, ' ')).toContain(
+      'not proof that the value is a live credential',
+    );
+    expect(report).not.toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
     expect(report).toContain('AI ASSESSMENT (ADVISORY)');
     expect(report).toContain('Assessment:');
     expect(report).toContain('AI considers this a possible false positive');
@@ -386,7 +509,7 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).not.toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
     expect(report).not.toContain('AI ASSESSMENT (ADVISORY)');
   });
 
@@ -434,7 +557,7 @@ describe('generateTerminalReport', () => {
       { color: false },
     );
 
-    expect(report).toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
+    expect(report).not.toContain('DETERMINISTIC FINDING (RULE-ENGINE RESULT)');
     expect(report).toContain('AI ASSESSMENT (ADVISORY)');
     expect(report).toContain('Status:');
     expect(report).toContain('Not performed');
@@ -462,11 +585,74 @@ describe('generateTerminalReport', () => {
 
     expect(report).toContain('\u001b[');
 
-    // Verify that the severity label itself receives its expected styling.
-    expect(report).toContain('\u001b[1m\u001b[31mHIGH\u001b[0m');
+    expect(report).toContain('\u001b[1m\u001b[36mSUDESHI CODE REVIEW\u001b[0m');
+    expect(report).toContain('\u001b[1m\u001b[31m[HIGH] \u001b[0m');
+    expect(report).toContain('\u001b[1mdangerous-html\u001b[0m');
+    expect(report).toContain('\u001b[32m✓ Scan complete');
+    expect(report).not.toContain('\u001b[36mSUMMARY');
 
     expect(stripAnsi(report)).toContain('dangerous-html');
-    expect(stripAnsi(report)).toContain('Recommended remediation:');
+    expect(stripAnsi(report)).toContain('Recommended action:');
+  });
+
+  it('keeps ANSI-colored visible lines within 80 columns', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            file: `src/${'deep-directory/'.repeat(8)}long-file-name.ts`,
+            message: `This is a long finding description with normal words and an identifier ${'unbroken'.repeat(12)} that must wrap safely.`,
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 20,
+      },
+      { color: true, width: 80 },
+    );
+    expect(
+      stripAnsi(report)
+        .split('\n')
+        .every((line) => line.length <= 80),
+    ).toBe(true);
+  });
+
+  it('uses severity colors only for severity and keeps ordinary text neutral', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({ severity: 'medium', rule: 'medium-rule' }),
+          createFinding({ severity: 'low', rule: 'low-rule' }),
+        ],
+        filesScanned: 2,
+        durationMs: 500,
+      },
+      { color: true },
+    );
+
+    expect(report).toContain('\u001b[1m\u001b[33m[MEDIUM] \u001b[0m');
+    expect(report).toContain('\u001b[1m\u001b[2m[LOW] \u001b[0m');
+    expect(report).toContain('\n  Explanation: Example finding');
+    expect(report).not.toContain('\u001b[33mExample finding');
+  });
+
+  it('sanitizes terminal control characters in paths and evidence', () => {
+    const report = generateTerminalReport(
+      {
+        findings: [
+          createFinding({
+            file: 'src/unsafe\u001b[31m.ts',
+            evidence: 'value\u0007',
+          }),
+        ],
+        filesScanned: 1,
+        durationMs: 100,
+      },
+      { color: false },
+    );
+
+    expect(report).toContain('src/unsafe\\x1B[31m.ts');
+    expect(report).toContain('value\\x07');
+    expect(report).not.toContain('\u001b[31m');
   });
 
   it('disables automatic colors when NO_COLOR is set', () => {
