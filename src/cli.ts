@@ -25,8 +25,44 @@ type CLIDependencies = {
 
 function writeProgress(message: string): void {
   if (process.stderr.isTTY) {
-    process.stderr.write(`${message}\n`);
+    process.stderr.write(`${sanitizeDiagnostic(message)}\n`);
   }
+}
+
+function sanitizeDiagnostic(message: string): string {
+  const apiKey = process.env.SARVAM_API_KEY;
+
+  return message
+    .replaceAll(apiKey ?? '', apiKey ? '[REDACTED]' : '')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+}
+
+function describeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return sanitizeDiagnostic(message);
+}
+
+function exitWithError(message: string): never {
+  process.stderr.write(`Error: ${sanitizeDiagnostic(message)}\n`);
+  process.exit(1);
+}
+
+function writeNotice(message: string): void {
+  process.stderr.write(`${sanitizeDiagnostic(message)}\n`);
+}
+
+function writeAIState(message: string): void {
+  if (process.stderr.isTTY) {
+    writeProgress(message);
+  } else {
+    writeNotice(message);
+  }
+}
+
+function completionSummary(result: ReviewResult): string {
+  return `Scan complete · ${result.filesScanned} ${result.filesScanned === 1 ? 'file' : 'files'} · ${result.findings.length} ${result.findings.length === 1 ? 'finding' : 'findings'} · ${(result.durationMs / 1000).toFixed(2)}s`;
 }
 
 export async function runCLI(
@@ -81,82 +117,154 @@ export async function runCLI(
   }
 
   const formatIndex = args.indexOf('--format');
+  const outputIndex = args.indexOf('--output');
+  const optionValueIndexes = new Set<number>();
+  if (formatIndex !== -1) optionValueIndexes.add(formatIndex + 1);
+  if (outputIndex !== -1) optionValueIndexes.add(outputIndex + 1);
+
+  const supportedOptions = new Set([
+    '--help',
+    '-h',
+    '--version',
+    '-v',
+    '--format',
+    '--output',
+  ]);
+  const unsupportedOption = args.find(
+    (argument, index) =>
+      argument.startsWith('-') &&
+      !supportedOptions.has(argument) &&
+      !optionValueIndexes.has(index),
+  );
+
+  if (unsupportedOption) {
+    exitWithError(
+      `unsupported option "${unsupportedOption}". Run with --help to see supported options.`,
+    );
+  }
+
   const format = formatIndex === -1 ? 'markdown' : args[formatIndex + 1];
 
   if (formatIndex !== -1 && (!format || format.startsWith('--'))) {
-    process.stderr.write('Error: --format requires a value.\n');
-    process.exit(1);
-    return;
+    exitWithError('--format requires a value. Use "markdown" or "json".');
   }
 
   if (format !== 'markdown' && format !== 'json') {
-    process.stderr.write('Error: --format must be either markdown or json.\n');
-    process.exit(1);
-    return;
+    exitWithError(
+      `unsupported report format "${format}". Use "markdown" or "json".`,
+    );
   }
 
-  const outputIndex = args.indexOf('--output');
   const outputPath = outputIndex === -1 ? undefined : args[outputIndex + 1];
 
   if (outputIndex !== -1 && (!outputPath || outputPath.startsWith('--'))) {
-    process.stderr.write('Error: --output requires a file path.\n');
-    process.exit(1);
-    return;
+    exitWithError('--output requires a file path.');
   }
 
   const repositoryPath = args[0];
 
   if (!repositoryPath) {
-    process.stderr.write('Error: repository path is required.\n');
-    process.exit(1);
-    return;
+    exitWithError('repository path is required. Run with --help for usage.');
   }
 
   const absolutePath = resolve(repositoryPath);
   const now = dependencies.now ?? (() => performance.now());
 
   if (!existsSync(absolutePath)) {
-    process.stderr.write('Error: repository path does not exist.\n');
-    process.exit(1);
-    return;
+    exitWithError(
+      `repository path does not exist: "${absolutePath}". Check the path and try again.`,
+    );
   }
 
-  if (!statSync(absolutePath).isDirectory()) {
-    process.stderr.write('Error: repository path must be a directory.\n');
-    process.exit(1);
-    return;
+  let repositoryIsDirectory: boolean;
+  try {
+    repositoryIsDirectory = statSync(absolutePath).isDirectory();
+  } catch (error) {
+    const details = describeError(error);
+    exitWithError(
+      `could not access repository path "${absolutePath}"${details ? `: ${details}` : ''}. Check the path and your permissions.`,
+    );
+  }
+
+  if (!repositoryIsDirectory) {
+    exitWithError(`repository path must be a directory: "${absolutePath}".`);
   }
 
   const startTime = now();
   writeProgress('Scanning repository...');
-  const filePaths = await dependencies.scanRepository(absolutePath);
+  let filePaths: string[];
+  try {
+    filePaths = await dependencies.scanRepository(absolutePath);
+  } catch (error) {
+    const details = describeError(error);
+    exitWithError(
+      `failed to scan repository "${absolutePath}"${details ? `: ${details}` : ''}. Check that the path is readable and try again.`,
+    );
+  }
 
+  writeProgress('Reading source files...');
   const files: SourceFile[] = await Promise.all(
-    filePaths.map(async (filePath) => ({
-      path: filePath,
-      content: await readFile(resolve(absolutePath, filePath), 'utf8'),
-    })),
+    filePaths.map(async (filePath) => {
+      const absoluteFilePath = resolve(absolutePath, filePath);
+      try {
+        return {
+          path: filePath,
+          content: await readFile(absoluteFilePath, 'utf8'),
+        };
+      } catch (error) {
+        const details = describeError(error);
+        exitWithError(
+          `failed to read source file "${absoluteFilePath}"${details ? `: ${details}` : ''}. Check file permissions and try again.`,
+        );
+      }
+    }),
   );
 
   writeProgress('Analyzing files...');
-  const findings = dependencies.analyze(files);
+  let findings: Finding[];
+  try {
+    findings = dependencies.analyze(files);
+  } catch (error) {
+    const details = describeError(error);
+    exitWithError(
+      `failed to analyze files in "${absolutePath}"${details ? `: ${details}` : ''}. Check the source files and try again.`,
+    );
+  }
 
   const apiKey = process.env.SARVAM_API_KEY;
   let reviewEngine = dependencies.reviewEngine;
 
   if (!reviewEngine && apiKey) {
-    writeProgress('Initializing AI review...');
-    reviewEngine = new ReviewEngine({
-      provider: new SarvamProvider({ apiKey }),
-    });
+    writeAIState('Initializing AI review...');
+    try {
+      reviewEngine = new ReviewEngine({
+        provider: new SarvamProvider({ apiKey }),
+      });
+    } catch (error) {
+      const details = describeError(error);
+      exitWithError(
+        `failed to initialize AI review${details ? `: ${details}` : ''}. Check your AI configuration and try again.`,
+      );
+    }
   }
 
   let result: ReviewResult;
 
   if (reviewEngine) {
-    writeProgress('Running AI review...');
-    result = await reviewEngine.review({ files, findings });
+    writeAIState('Running AI review...');
+    try {
+      result = await reviewEngine.review({ files, findings });
+    } catch (error) {
+      const details = describeError(error);
+      exitWithError(
+        `AI review failed${details ? `: ${details}` : ''}. Check your API key and network connection, then try again.`,
+      );
+    }
+    writeAIState('AI review completed.');
   } else {
+    if (!process.stdout.isTTY || outputPath || format === 'json') {
+      writeAIState('AI review skipped: SARVAM_API_KEY is not configured.');
+    }
     result = {
       findings,
       filesScanned: files.length,
@@ -172,17 +280,29 @@ export async function runCLI(
   writeProgress('Generating report...');
 
   if (outputPath) {
+    const absoluteOutputPath = resolve(outputPath);
     const report =
       format === 'json'
         ? generateJsonReport(result)
         : generateMarkdownReport(result);
 
-    await writeFile(resolve(outputPath), `${report}\n`, 'utf8');
+    try {
+      await writeFile(absoluteOutputPath, `${report}\n`, 'utf8');
+    } catch (error) {
+      const details = describeError(error);
+      exitWithError(
+        `failed to write report to "${absoluteOutputPath}"${details ? `: ${details}` : ''}. Check the destination path and your write permissions.`,
+      );
+    }
+    writeNotice(
+      `${completionSummary(result)}. Report written to "${absoluteOutputPath}".`,
+    );
     return;
   }
 
   if (format === 'json') {
     process.stdout.write(`${generateJsonReport(result)}\n`);
+    writeProgress(completionSummary(result));
     return;
   }
 
@@ -194,5 +314,6 @@ export async function runCLI(
     );
   } else {
     process.stdout.write(`${generateMarkdownReport(result)}\n`);
+    writeProgress(completionSummary(result));
   }
 }

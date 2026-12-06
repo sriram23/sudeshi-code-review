@@ -39,7 +39,9 @@ describe('CLI', () => {
       const { runCLI } = await import('./cli.js');
 
       await expect(runCLI([repositoryPath])).resolves.toBeUndefined();
-      expect(writeError).not.toHaveBeenCalled();
+      expect(writeError).toHaveBeenCalledWith(
+        'AI review skipped: SARVAM_API_KEY is not configured.\n',
+      );
       expect(exit).not.toHaveBeenCalled();
     } finally {
       writeError.mockRestore();
@@ -318,6 +320,17 @@ describe('CLI', () => {
 
     const originalApiKey = process.env.SARVAM_API_KEY;
     process.env.SARVAM_API_KEY = 'test-sarvam-key';
+    const originalStderrIsTTY = Object.getOwnPropertyDescriptor(
+      process.stderr,
+      'isTTY',
+    );
+    Object.defineProperty(process.stderr, 'isTTY', {
+      configurable: true,
+      value: true,
+    });
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
 
     const response = {
       valid: true,
@@ -366,6 +379,12 @@ describe('CLI', () => {
       expect(new Headers(options.headers).get('api-subscription-key')).toBe(
         'test-sarvam-key',
       );
+      const progressMessages = writeError.mock.calls.map(([message]) =>
+        String(message),
+      );
+      expect(progressMessages).toContain('Initializing AI review...\n');
+      expect(progressMessages).toContain('Running AI review...\n');
+      expect(progressMessages).toContain('AI review completed.\n');
     } finally {
       if (originalApiKey === undefined) {
         delete process.env.SARVAM_API_KEY;
@@ -374,6 +393,12 @@ describe('CLI', () => {
       }
 
       vi.unstubAllGlobals();
+      writeError.mockRestore();
+      if (originalStderrIsTTY) {
+        Object.defineProperty(process.stderr, 'isTTY', originalStderrIsTTY);
+      } else {
+        Reflect.deleteProperty(process.stderr, 'isTTY');
+      }
       rmSync(repositoryPath, { recursive: true, force: true });
     }
   });
@@ -385,6 +410,25 @@ describe('CLI', () => {
     const repositoryPath = mkdtempSync(join(tmpdir(), 'sudeshi-review-'));
 
     const originalApiKey = process.env.SARVAM_API_KEY;
+    const originalStderrIsTTY = Object.getOwnPropertyDescriptor(
+      process.stderr,
+      'isTTY',
+    );
+    const originalStdoutIsTTY = Object.getOwnPropertyDescriptor(
+      process.stdout,
+      'isTTY',
+    );
+    Object.defineProperty(process.stderr, 'isTTY', {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(process.stdout, 'isTTY', {
+      configurable: true,
+      value: false,
+    });
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
     delete process.env.SARVAM_API_KEY;
 
     const fetchMock = vi.fn();
@@ -400,6 +444,9 @@ describe('CLI', () => {
       await runCLI([repositoryPath]);
 
       expect(fetchMock).not.toHaveBeenCalled();
+      expect(writeError).toHaveBeenCalledWith(
+        'AI review skipped: SARVAM_API_KEY is not configured.\n',
+      );
     } finally {
       if (originalApiKey === undefined) {
         delete process.env.SARVAM_API_KEY;
@@ -408,6 +455,17 @@ describe('CLI', () => {
       }
 
       vi.unstubAllGlobals();
+      writeError.mockRestore();
+      if (originalStderrIsTTY) {
+        Object.defineProperty(process.stderr, 'isTTY', originalStderrIsTTY);
+      } else {
+        Reflect.deleteProperty(process.stderr, 'isTTY');
+      }
+      if (originalStdoutIsTTY) {
+        Object.defineProperty(process.stdout, 'isTTY', originalStdoutIsTTY);
+      } else {
+        Reflect.deleteProperty(process.stdout, 'isTTY');
+      }
       rmSync(repositoryPath, { recursive: true, force: true });
     }
   });
@@ -420,11 +478,17 @@ describe('CLI', () => {
 
     const originalApiKey = process.env.SARVAM_API_KEY;
     process.env.SARVAM_API_KEY = 'test-sarvam-key';
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
 
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('Unauthorized', {
         status: 401,
-        statusText: 'Unauthorized',
+        statusText: 'test-sarvam-key leaked',
       }),
     );
 
@@ -438,9 +502,20 @@ describe('CLI', () => {
 
       const { runCLI } = await import('./cli.js');
 
-      await expect(runCLI([repositoryPath])).rejects.toThrow();
+      await expect(runCLI([repositoryPath])).rejects.toThrow(
+        'process.exit called',
+      );
 
       expect(fetchMock).toHaveBeenCalledOnce();
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'AI review failed: Sarvam API request failed: 401 [REDACTED] leaked',
+        ),
+      );
+      expect(
+        writeError.mock.calls.map(([message]) => String(message)).join(''),
+      ).not.toContain('test-sarvam-key');
+      expect(exit).toHaveBeenCalledWith(1);
     } finally {
       if (originalApiKey === undefined) {
         delete process.env.SARVAM_API_KEY;
@@ -449,6 +524,8 @@ describe('CLI', () => {
       }
 
       vi.unstubAllGlobals();
+      writeError.mockRestore();
+      exit.mockRestore();
       rmSync(repositoryPath, { recursive: true, force: true });
     }
   });
@@ -547,6 +624,9 @@ describe('CLI', () => {
     const writeOutput = vi
       .spyOn(process.stdout, 'write')
       .mockImplementation(() => true);
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
 
     try {
       const { runCLI } = await import('./cli.js');
@@ -560,8 +640,12 @@ describe('CLI', () => {
         '# Sudeshi Code Review',
       );
       expect(writeOutput).not.toHaveBeenCalled();
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining(`Report written to "${resolve(outputPath)}".`),
+      );
     } finally {
       writeOutput.mockRestore();
+      writeError.mockRestore();
       rmSync(temporaryDirectory, { recursive: true, force: true });
     }
   });
@@ -650,12 +734,147 @@ describe('CLI', () => {
       ).rejects.toThrow('process.exit called');
 
       expect(writeError).toHaveBeenCalledWith(
-        expect.stringContaining('--format must be either markdown or json'),
+        expect.stringContaining('unsupported report format "xml"'),
       );
       expect(exit).toHaveBeenCalledWith(1);
     } finally {
       writeError.mockRestore();
       exit.mockRestore();
+    }
+  });
+
+  it('rejects unsupported options with a help hint', async () => {
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+
+    try {
+      const { runCLI } = await import('./cli.js');
+
+      await expect(runCLI(['some-repository', '--unknown'])).rejects.toThrow(
+        'process.exit called',
+      );
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('unsupported option "--unknown"'),
+      );
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('Run with --help'),
+      );
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      writeError.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  it('reports report-write failures with destination context', async () => {
+    const repositoryPath = mkdtempSync(join(tmpdir(), 'sudeshi-review-'));
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const writeOutput = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+
+    try {
+      const { runCLI } = await import('./cli.js');
+
+      await expect(
+        runCLI([repositoryPath, '--output', repositoryPath], {
+          scanRepository: vi.fn().mockResolvedValue([]),
+          analyze: vi.fn().mockReturnValue([]),
+        }),
+      ).rejects.toThrow('process.exit called');
+
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `failed to write report to "${resolve(repositoryPath)}"`,
+        ),
+      );
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('Check the destination path'),
+      );
+      expect(writeOutput).not.toHaveBeenCalled();
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      writeError.mockRestore();
+      writeOutput.mockRestore();
+      exit.mockRestore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('reports scan failures with actionable context', async () => {
+    const repositoryPath = mkdtempSync(join(tmpdir(), 'sudeshi-review-'));
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+
+    try {
+      const { runCLI } = await import('./cli.js');
+
+      await expect(
+        runCLI([repositoryPath], {
+          scanRepository: vi.fn().mockRejectedValue(new Error('EACCES')),
+          analyze: vi.fn().mockReturnValue([]),
+        }),
+      ).rejects.toThrow('process.exit called');
+
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('failed to scan repository'),
+      );
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('Check that the path is readable'),
+      );
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      writeError.mockRestore();
+      exit.mockRestore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('reports source read failures with the file path', async () => {
+    const repositoryPath = mkdtempSync(join(tmpdir(), 'sudeshi-review-'));
+    const writeError = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+
+    try {
+      const { runCLI } = await import('./cli.js');
+
+      await expect(
+        runCLI([repositoryPath], {
+          scanRepository: vi.fn().mockResolvedValue(['src/missing.ts']),
+          analyze: vi.fn().mockReturnValue([]),
+        }),
+      ).rejects.toThrow('process.exit called');
+
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `failed to read source file "${resolve(repositoryPath, 'src/missing.ts')}"`,
+        ),
+      );
+      expect(writeError).toHaveBeenCalledWith(
+        expect.stringContaining('Check file permissions and try again'),
+      );
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      writeError.mockRestore();
+      exit.mockRestore();
+      rmSync(repositoryPath, { recursive: true, force: true });
     }
   });
 
@@ -715,13 +934,17 @@ describe('CLI', () => {
             durationMs: 1,
           }),
         },
+        now: vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(110),
       });
 
       expect(writeError.mock.calls.map(([chunk]) => String(chunk))).toEqual([
         'Scanning repository...\n',
+        'Reading source files...\n',
         'Analyzing files...\n',
         'Running AI review...\n',
+        'AI review completed.\n',
         'Generating report...\n',
+        'Scan complete · 0 files · 0 findings · 0.01s\n',
       ]);
 
       const output = writeOutput.mock.calls
@@ -742,7 +965,7 @@ describe('CLI', () => {
       rmSync(repositoryPath, { recursive: true, force: true });
     }
   });
-  it('does not write progress messages when stderr is not a TTY', async () => {
+  it('keeps JSON clean and reports AI state when stderr is not a TTY', async () => {
     const repositoryPath = mkdtempSync(join(tmpdir(), 'sudeshi-review-'));
     const originalIsTTY = Object.getOwnPropertyDescriptor(
       process.stderr,
@@ -769,7 +992,9 @@ describe('CLI', () => {
         analyze: vi.fn().mockReturnValue([]),
       });
 
-      expect(writeError).not.toHaveBeenCalled();
+      expect(writeError).toHaveBeenCalledWith(
+        'AI review skipped: SARVAM_API_KEY is not configured.\n',
+      );
 
       const output = writeOutput.mock.calls
         .map(([chunk]) => String(chunk))

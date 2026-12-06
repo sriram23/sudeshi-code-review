@@ -22,9 +22,9 @@ function overrideTTY(stream: NodeJS.WriteStream, value: boolean): () => void {
   };
 }
 
-function captureOutput(stdoutIsTTY: boolean) {
+function captureOutput(stdoutIsTTY: boolean, stderrIsTTY = false) {
   const restoreStdoutTTY = overrideTTY(process.stdout, stdoutIsTTY);
-  const restoreStderrTTY = overrideTTY(process.stderr, false);
+  const restoreStderrTTY = overrideTTY(process.stderr, stderrIsTTY);
 
   const stdoutWrite = vi
     .spyOn(process.stdout, 'write')
@@ -37,6 +37,10 @@ function captureOutput(stdoutIsTTY: boolean) {
   return {
     getOutput(): string {
       return stdoutWrite.mock.calls.map(([chunk]) => String(chunk)).join('');
+    },
+
+    getError(): string {
+      return stderrWrite.mock.calls.map(([chunk]) => String(chunk)).join('');
     },
 
     restore(): void {
@@ -121,6 +125,37 @@ function createMultiFindingDependencies(filePaths: string[]) {
 }
 
 describe('CLI reporting compatibility', () => {
+  it('keeps Markdown stdout clean while reporting progress to stderr', async () => {
+    const repositoryPath = createEmptyRepository();
+    const captured = captureOutput(false, true);
+
+    try {
+      await runCLI([repositoryPath, '--format', 'markdown'], {
+        scanRepository: vi.fn().mockResolvedValue([]),
+        analyze: vi.fn().mockReturnValue([]),
+        reviewEngine: {
+          review: vi.fn().mockResolvedValue({
+            findings: [],
+            filesScanned: 0,
+            durationMs: 1,
+          }),
+        },
+        now: vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(10),
+      });
+
+      expect(captured.getOutput()).toContain('# Sudeshi Code Review');
+      expect(captured.getOutput()).not.toContain('Scan complete');
+      expect(captured.getOutput()).not.toContain('Running AI review');
+      expect(captured.getError()).toContain('Scanning repository...');
+      expect(captured.getError()).toContain('Running AI review...');
+      expect(captured.getError()).toContain('AI review completed.');
+      expect(captured.getError()).toContain('Scan complete · 0 files');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
   it('times deterministic scanning and analysis before generating JSON', async () => {
     const repositoryPath = createEmptyRepository();
     const captured = captureOutput(false);
