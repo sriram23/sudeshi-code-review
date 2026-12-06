@@ -32,6 +32,8 @@ npx sudeshi-code-review /path/to/repository
 
 ## Usage
 
+For copy-ready scan workflows, examples of supported patterns, and an annotated sample report, see [Practical usage examples](https://github.com/sriram23/sudeshi-code-review/blob/main/docs/practical-usage-examples.md).
+
 Scan a local repository:
 
 ```bash

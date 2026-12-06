@@ -22,9 +22,9 @@ function overrideTTY(stream: NodeJS.WriteStream, value: boolean): () => void {
   };
 }
 
-function captureOutput(stdoutIsTTY: boolean) {
+function captureOutput(stdoutIsTTY: boolean, stderrIsTTY = false) {
   const restoreStdoutTTY = overrideTTY(process.stdout, stdoutIsTTY);
-  const restoreStderrTTY = overrideTTY(process.stderr, false);
+  const restoreStderrTTY = overrideTTY(process.stderr, stderrIsTTY);
 
   const stdoutWrite = vi
     .spyOn(process.stdout, 'write')
@@ -39,6 +39,10 @@ function captureOutput(stdoutIsTTY: boolean) {
       return stdoutWrite.mock.calls.map(([chunk]) => String(chunk)).join('');
     },
 
+    getError(): string {
+      return stderrWrite.mock.calls.map(([chunk]) => String(chunk)).join('');
+    },
+
     restore(): void {
       stdoutWrite.mockRestore();
       stderrWrite.mockRestore();
@@ -46,6 +50,11 @@ function captureOutput(stdoutIsTTY: boolean) {
       restoreStderrTTY();
     },
   };
+}
+
+function stripAnsi(value: string): string {
+  // eslint-disable-next-line no-control-regex -- Match ANSI styling sequences.
+  return value.replace(new RegExp('\\x1B\\[[0-9;]*m', 'g'), '');
 }
 
 function createEmptyRepository(): string {
@@ -116,6 +125,164 @@ function createMultiFindingDependencies(filePaths: string[]) {
 }
 
 describe('CLI reporting compatibility', () => {
+  it('keeps Markdown stdout clean while reporting progress to stderr', async () => {
+    const repositoryPath = createEmptyRepository();
+    const captured = captureOutput(false, true);
+
+    try {
+      await runCLI([repositoryPath, '--format', 'markdown'], {
+        scanRepository: vi.fn().mockResolvedValue([]),
+        analyze: vi.fn().mockReturnValue([]),
+        reviewEngine: {
+          review: vi.fn().mockResolvedValue({
+            findings: [],
+            filesScanned: 0,
+            durationMs: 1,
+          }),
+        },
+        now: vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(10),
+      });
+
+      expect(captured.getOutput()).toContain('# Sudeshi Code Review');
+      expect(captured.getOutput()).not.toContain('Scan complete');
+      expect(captured.getOutput()).not.toContain('Running AI review');
+      expect(captured.getError()).toContain('Scanning repository...');
+      expect(captured.getError()).toContain('Running AI review...');
+      expect(captured.getError()).toContain('AI review completed.');
+      expect(captured.getError()).toContain('Scan complete · 0 files');
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('times deterministic scanning and analysis before generating JSON', async () => {
+    const repositoryPath = createEmptyRepository();
+    const captured = captureOutput(false);
+    const events: string[] = [];
+    const now = vi.fn(() => {
+      events.push('clock');
+      return events.length === 1 ? 100 : 145;
+    });
+
+    try {
+      await runCLI([repositoryPath, '--format', 'json'], {
+        scanRepository: vi.fn().mockImplementation(async () => {
+          events.push('scan');
+          return [];
+        }),
+        analyze: vi.fn().mockImplementation(() => {
+          events.push('analyze');
+          return [];
+        }),
+        now,
+      });
+
+      const report = JSON.parse(captured.getOutput()) as {
+        durationMs: number;
+      };
+
+      expect(report.durationMs).toBe(45);
+      expect(report.durationMs).toBeGreaterThanOrEqual(0);
+      expect(events).toEqual(['clock', 'scan', 'analyze', 'clock']);
+      expect(now).toHaveBeenCalledTimes(2);
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('includes source-file reads within the deterministic scan duration', async () => {
+    const repositoryPath = createEmptyRepository();
+    const sourceDirectory = join(repositoryPath, 'src');
+    mkdirSync(sourceDirectory);
+    writeFileSync(join(sourceDirectory, 'example.ts'), 'const answer = 42;');
+
+    const captured = captureOutput(false);
+    const events: string[] = [];
+    let clockReads = 0;
+    const now = vi.fn(() => {
+      clockReads += 1;
+      if (clockReads === 1) {
+        events.push('start');
+        return 200;
+      }
+
+      expect(events).toContain('source-read');
+      events.push('end');
+      return 260;
+    });
+
+    try {
+      await runCLI([repositoryPath, '--format', 'json'], {
+        scanRepository: vi.fn().mockImplementation(async () => {
+          events.push('scan');
+          return ['src/example.ts'];
+        }),
+        analyze: vi.fn().mockImplementation((files) => {
+          expect(files).toEqual([
+            { path: 'src/example.ts', content: 'const answer = 42;' },
+          ]);
+          events.push('source-read');
+          return [];
+        }),
+        now,
+      });
+
+      const report = JSON.parse(captured.getOutput()) as {
+        durationMs: number;
+      };
+
+      expect(report.durationMs).toBe(60);
+      expect(events).toEqual(['start', 'scan', 'source-read', 'end']);
+      expect(now).toHaveBeenCalledTimes(2);
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the same timing boundary for AI-assisted scans', async () => {
+    const repositoryPath = createEmptyRepository();
+    const captured = captureOutput(false);
+    const events: string[] = [];
+    const now = vi.fn(() => {
+      events.push('clock');
+      return events.length === 1 ? 20 : 94;
+    });
+
+    try {
+      await runCLI([repositoryPath, '--format', 'json'], {
+        scanRepository: vi.fn().mockImplementation(async () => {
+          events.push('scan');
+          return [];
+        }),
+        analyze: vi.fn().mockImplementation(() => {
+          events.push('analyze');
+          return [];
+        }),
+        reviewEngine: {
+          review: vi.fn().mockImplementation(async () => {
+            events.push('review');
+            return { findings: [], filesScanned: 0, durationMs: 999 };
+          }),
+        },
+        now,
+      });
+
+      const report = JSON.parse(captured.getOutput()) as {
+        durationMs: number;
+      };
+
+      expect(report.durationMs).toBe(74);
+      expect(events).toEqual(['clock', 'scan', 'analyze', 'review', 'clock']);
+      expect(now).toHaveBeenCalledTimes(2);
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
   it('selects Markdown output by default when stdout is not a TTY', async () => {
     const repositoryPath = createEmptyRepository();
     const captured = captureOutput(false);
@@ -167,13 +334,14 @@ describe('CLI reporting compatibility', () => {
       await runCLI([repositoryPath], createMultiFindingDependencies(filePaths));
 
       const output = captured.getOutput();
+      const plainOutput = stripAnsi(output);
 
-      expect(output).toContain('SUDESHI CODE REVIEW');
-      expect(output).toContain('FINDING 1');
-      expect(output).toContain('FINDING 2');
-      expect(output).toContain('dangerous-html');
-      expect(output).toContain('unsafe-link');
-      expect(output).not.toContain('# Sudeshi Code Review');
+      expect(plainOutput).toContain('SUDESHI CODE REVIEW');
+      expect(plainOutput).toContain('[HIGH] dangerous-html');
+      expect(plainOutput).toContain('[MEDIUM] unsafe-link');
+      expect(plainOutput).toContain('dangerous-html');
+      expect(plainOutput).toContain('unsafe-link');
+      expect(plainOutput).not.toContain('# Sudeshi Code Review');
     } finally {
       captured.restore();
       rmSync(repositoryPath, { recursive: true, force: true });

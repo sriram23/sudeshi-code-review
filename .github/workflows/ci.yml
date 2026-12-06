@@ -1,7 +1,6 @@
 name: CI
 
 on:
-  push:
   pull_request:
 
 permissions:
@@ -39,3 +38,82 @@ jobs:
 
       - name: Verify package contents
         run: npm pack --dry-run
+
+  consumer-smoke-test:
+    name: Consumer package smoke test (${{ matrix.os }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install source dependencies
+        run: npm ci
+
+      - name: Pack and smoke-test clean consumer
+        shell: bash
+        run: |
+          temp_root="$RUNNER_TEMP"
+          if command -v cygpath >/dev/null 2>&1; then
+            temp_root="$(cygpath -u "$temp_root")"
+          fi
+
+          consumer_dir="$(mktemp -d "$temp_root/sudeshi-consumer.XXXXXX")"
+          fixture_dir="$(mktemp -d "$temp_root/sudeshi-fixture.XXXXXX")"
+          package_name="$(node -p "require('./package.json').name")"
+          package_version="$(node -p "require('./package.json').version")"
+          tarball="${package_name}-${package_version}.tgz"
+          tarball_path="$PWD/$tarball"
+
+          cleanup() {
+            rm -rf "$consumer_dir" "$fixture_dir"
+            rm -f "$tarball_path"
+          }
+          trap cleanup EXIT
+
+          npm pack
+          test -f "$tarball_path"
+
+          (
+            cd "$consumer_dir"
+            npm init -y
+            npm install "$tarball_path"
+          )
+
+          (
+            cd "$consumer_dir"
+            npm exec --offline -- sudeshi-code-review --version
+            npm exec --offline -- sudeshi-code-review --help
+          )
+
+          mkdir -p "$fixture_dir/src"
+          cat > "$fixture_dir/src/secret.ts" <<'EOF'
+          const apiKey = 'example-hardcoded-secret-value';
+          EOF
+
+          report_path="$consumer_dir/report.json"
+          (
+            cd "$consumer_dir"
+            npm exec --offline -- sudeshi-code-review "$fixture_dir" --format json
+          ) > "$report_path"
+
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (report.filesScanned !== 1) {
+              throw new Error(`Expected filesScanned=1, got ${report.filesScanned}`);
+            }
+            if (!report.findings.some(({ rule }) => rule === "hardcoded-secret")) {
+              throw new Error("Expected a hardcoded-secret finding");
+            }
+          ' "$report_path"

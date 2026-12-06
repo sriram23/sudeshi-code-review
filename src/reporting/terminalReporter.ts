@@ -16,6 +16,8 @@ type TerminalReportOptions = {
   color?: boolean;
   /** Override the output width, primarily for tests. */
   width?: number;
+  /** Whether a review engine was configured for this CLI run. */
+  aiReviewConfigured?: boolean;
 };
 
 function shouldUseColor(): boolean {
@@ -37,7 +39,7 @@ function getSeverityColor(severity: string): string {
     case 'medium':
       return ANSI.yellow;
     default:
-      return ANSI.cyan;
+      return ANSI.dim;
   }
 }
 
@@ -70,6 +72,10 @@ function sanitizeTerminalText(value: string): string {
   return sanitized;
 }
 
+function sanitizeTerminalSingleLine(value: string): string {
+  return sanitizeTerminalText(value).replaceAll('\n', '\\x0A');
+}
+
 /**
  * Wrap text without dropping characters.
  *
@@ -96,15 +102,44 @@ function wrapText(text: string, width: number): string[] {
         break;
       }
 
-      const lastSpace = remaining.lastIndexOf(' ', safeWidth - 1);
-      const chunkLength = lastSpace > 0 ? lastSpace + 1 : safeWidth;
-
-      lines.push(remaining.slice(0, chunkLength));
-      offset += chunkLength;
+      const boundary = findWrapBoundary(remaining, safeWidth);
+      lines.push(remaining.slice(0, boundary).trimEnd());
+      offset += remaining.slice(0, boundary).length;
+      while (sourceLine[offset] === ' ') offset += 1;
     }
   }
 
   return lines.length > 0 ? lines : [''];
+}
+
+function findWrapBoundary(text: string, width: number): number {
+  const limit = Math.min(text.length, width);
+  let boundary = -1;
+  for (let i = 0; i < limit; i += 1) {
+    if (/\s/.test(text[i] ?? '')) boundary = i + 1;
+  }
+  if (boundary > 0) return boundary;
+
+  // Keep ordinary hyphenated words intact; use natural separators only for
+  // an otherwise unbreakable token (for example, a long file path).
+  for (let i = limit - 1; i > 0; i -= 1) {
+    if (text[i] === '\\' && /^\\x[\da-f]{2}/i.test(text.slice(i))) {
+      continue;
+    }
+    if (/[\\/._-]/.test(text[i] ?? '')) return i + 1;
+  }
+
+  // Unbreakable tokens are split only as a last resort to keep within width.
+  let safeBoundary = Math.min(width, text.length);
+  for (const match of text.matchAll(/\\x[\da-f]{2}/gi)) {
+    const escapeStart = match.index ?? 0;
+    const escapeEnd = escapeStart + match[0].length;
+    if (escapeStart < safeBoundary && safeBoundary < escapeEnd) {
+      safeBoundary = escapeStart > 0 ? escapeStart : escapeEnd;
+      break;
+    }
+  }
+  return Math.max(1, safeBoundary);
 }
 
 function appendWrapped(
@@ -152,7 +187,7 @@ function appendHeading(
   color: boolean,
 ): void {
   for (const line of wrapText(text, width)) {
-    lines.push(paint(line, `${ANSI.bold}${ANSI.cyan}`, color));
+    lines.push(paint(line, ANSI.bold, color));
   }
 }
 
@@ -161,10 +196,31 @@ function appendSection(
   label: string,
   value: string,
   width: number,
+): void {
+  appendWrapped(lines, `${label}: ${value}`, width);
+}
+
+function appendFindingHeading(
+  lines: string[],
+  severity: string,
+  rule: string,
+  width: number,
   color: boolean,
 ): void {
-  appendHeading(lines, `${label}:`, width, color);
-  appendWrapped(lines, value, width);
+  const severityLabel = `[${severity.toUpperCase()}] `;
+  const safeRule = sanitizeTerminalSingleLine(rule);
+  const wrapped = wrapText(`${severityLabel}${safeRule}`, width);
+
+  wrapped.forEach((line, index) => {
+    if (index === 0) {
+      lines.push(
+        `${paint(severityLabel, `${ANSI.bold}${getSeverityColor(severity)}`, color)}${paint(line.slice(severityLabel.length), ANSI.bold, color)}`,
+      );
+      return;
+    }
+
+    lines.push(paint(line, ANSI.bold, color));
+  });
 }
 
 /**
@@ -212,42 +268,50 @@ export function generateTerminalReport(
     1,
     Math.floor(options.width ?? process.stdout.columns ?? 80),
   );
-  const divider = '─'.repeat(Math.min(width, 80));
+  const dividerWidth = Math.max(1, width - 1);
+  const divider = '─'.repeat(dividerWidth);
   const summary = createReportSummary(result);
 
   const lines: string[] = [];
 
-  appendHeading(lines, 'SUDESHI CODE REVIEW', width, color);
+  const aiReviewConfigured = options.aiReviewConfigured ?? true;
+
+  lines.push(paint('SUDESHI CODE REVIEW', `${ANSI.bold}${ANSI.cyan}`, color));
 
   lines.push(paint(divider, ANSI.dim, color), '');
 
-  appendWrapped(
+  appendPaintedWrapped(
     lines,
-    `Review complete in ${(result.durationMs / 1000).toFixed(2)}s`,
+    `✓ Scan complete · ${summary.filesScanned} ${summary.filesScanned === 1 ? 'file' : 'files'} · ${summary.totalFindings} ${summary.totalFindings === 1 ? 'finding' : 'findings'} · ${(result.durationMs / 1000).toFixed(2)}s`,
     width,
+    ANSI.green,
+    color,
   );
 
   appendHeading(lines, 'SUMMARY', width, color);
 
-  appendWrapped(lines, `Files scanned: ${summary.filesScanned}`, width);
-  appendWrapped(lines, `Total findings: ${summary.totalFindings}`, width);
+  if (!aiReviewConfigured) {
+    appendWrapped(
+      lines,
+      'AI review was not configured; deterministic findings remain unchanged and have not been assessed by AI.',
+      width,
+    );
+  }
 
-  lines.push('');
-  appendHeading(lines, 'SEVERITY COUNTS', width, color);
-
-  appendWrapped(lines, `High: ${summary.severityCounts.high}`, width);
-  appendWrapped(lines, `Medium: ${summary.severityCounts.medium}`, width);
-  appendWrapped(lines, `Low: ${summary.severityCounts.low}`, width);
-
-  lines.push('');
-  appendHeading(lines, 'FINDINGS BY RULE', width, color);
+  appendWrapped(
+    lines,
+    `Severity: ${summary.severityCounts.high} high · ${summary.severityCounts.medium} medium · ${summary.severityCounts.low} low`,
+    width,
+  );
 
   if (summary.ruleCounts.length === 0) {
-    appendWrapped(lines, 'None', width);
+    appendWrapped(lines, 'By rule: none', width);
   } else {
-    for (const { rule, count } of summary.ruleCounts) {
-      appendWrapped(lines, `${rule}: ${count}`, width);
-    }
+    appendWrapped(
+      lines,
+      `By rule: ${summary.ruleCounts.map(({ rule, count }) => `${sanitizeTerminalSingleLine(rule)} (${count})`).join(' · ')}`,
+      width,
+    );
   }
 
   if (result.findings.length === 0) {
@@ -270,64 +334,37 @@ export function generateTerminalReport(
 
   lines.push('', paint(divider, ANSI.dim, color), '');
 
-  appendHeading(lines, 'FINDINGS', width, color);
+  appendHeading(lines, `FINDINGS (${summary.totalFindings})`, width, color);
 
-  result.findings.forEach((finding, index) => {
+  result.findings.forEach((finding) => {
     const remediation =
       getRuleRemediation(finding.rule) ??
       'No rule-specific remediation guidance is available for this rule.';
 
     lines.push('');
-    appendHeading(lines, `FINDING ${index + 1}`, width, color);
-    appendHeading(
-      lines,
-      'DETERMINISTIC FINDING (RULE-ENGINE RESULT)',
-      width,
-      color,
-    );
-
+    appendFindingHeading(lines, finding.severity, finding.rule, width, color);
     appendWrapped(
       lines,
-      'The following result comes from the deterministic rule engine.',
+      `${sanitizeTerminalSingleLine(finding.file)}:${finding.line}`,
       width,
+      '  ',
     );
 
-    appendHeading(lines, 'Severity:', width, color);
-
-    appendPaintedWrapped(
-      lines,
-      finding.severity.toUpperCase(),
-      width,
-      `${ANSI.bold}${getSeverityColor(finding.severity)}`,
-      color,
-    );
-
-    appendSection(lines, 'Rule', finding.rule, width, color);
+    appendSection(lines, 'Explanation', finding.message, width);
 
     appendSection(
       lines,
-      'Location',
-      `${finding.file}:${finding.line}`,
-      width,
-      color,
-    );
-
-    appendSection(lines, 'Explanation', finding.message, width, color);
-
-    appendSection(
-      lines,
-      'Confidence',
+      'Rule confidence',
       `${Math.round(finding.confidence * 100)}%`,
       width,
-      color,
     );
 
     if (finding.evidence !== undefined) {
-      appendHeading(lines, 'Evidence:', width, color);
+      appendWrapped(lines, 'Evidence:', width);
       appendCodeEvidence(lines, finding.evidence, width);
     }
 
-    appendSection(lines, 'Recommended remediation', remediation, width, color);
+    appendSection(lines, 'Recommended action', remediation, width);
 
     if (finding.aiReview) {
       const assessment = finding.aiReview.valid
@@ -337,24 +374,22 @@ export function generateTerminalReport(
       lines.push('');
       appendHeading(lines, 'AI ASSESSMENT (ADVISORY)', width, color);
 
-      appendSection(lines, 'Assessment', assessment, width, color);
+      appendSection(lines, 'Assessment', assessment, width);
 
       appendSection(
         lines,
         'AI confidence',
         `${Math.round(finding.aiReview.confidence * 100)}%`,
         width,
-        color,
       );
 
-      appendSection(lines, 'Reason', finding.aiReview.reason, width, color);
+      appendSection(lines, 'Reason', finding.aiReview.reason, width);
 
       appendSection(
         lines,
         'AI recommendation',
         finding.aiReview.recommendation,
         width,
-        color,
       );
 
       appendSection(
@@ -362,12 +397,11 @@ export function generateTerminalReport(
         'Limitations',
         'This AI assessment is advisory only. It does not prove that a finding is exploitable or a false positive. Verify it against the source code and application context.',
         width,
-        color,
       );
-    } else if (finding.requiresAIReview) {
+    } else if (finding.requiresAIReview && aiReviewConfigured) {
       lines.push('');
       appendHeading(lines, 'AI ASSESSMENT (ADVISORY)', width, color);
-      appendSection(lines, 'Status', 'Not performed', width, color);
+      appendSection(lines, 'Status', 'Not performed', width);
       appendWrapped(
         lines,
         'No AI assessment is available for this finding. The deterministic rule-engine result remains unchanged; review it using the evidence and remediation guidance above.',
