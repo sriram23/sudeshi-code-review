@@ -203,22 +203,28 @@ export async function runCLI(
   }
 
   writeProgress('Reading source files...');
-  const files: SourceFile[] = await Promise.all(
-    filePaths.map(async (filePath) => {
-      const absoluteFilePath = resolve(absolutePath, filePath);
-      try {
-        return {
-          path: filePath,
-          content: await readFile(absoluteFilePath, 'utf8'),
-        };
-      } catch (error) {
-        const details = describeError(error);
-        exitWithError(
-          `failed to read source file "${absoluteFilePath}"${details ? `: ${details}` : ''}. Check file permissions and try again.`,
-        );
-      }
-    }),
-  );
+  let files: SourceFile[];
+  try {
+    files = await Promise.all(
+      filePaths.map(async (filePath) => {
+        const absoluteFilePath = resolve(absolutePath, filePath);
+        try {
+          return {
+            path: filePath,
+            content: await readFile(absoluteFilePath, 'utf8'),
+          };
+        } catch (error) {
+          const details = describeError(error);
+          throw new Error(
+            `failed to read source file "${absoluteFilePath}"${details ? `: ${details}` : ''}. Check file permissions and try again.`,
+            { cause: error },
+          );
+        }
+      }),
+    );
+  } catch (error) {
+    exitWithError(describeError(error));
+  }
 
   writeProgress('Analyzing files...');
   let findings: Finding[];
