@@ -121,7 +121,6 @@ dangerouslySetInnerHTML can introduce HTML injection when used with untrusted co
 ```tsx
 <div dangerouslySetInnerHTML={{ __html: html }} />
 ```
-````
 
 **Recommended remediation:**
 
@@ -134,8 +133,7 @@ Prefer rendering untrusted content as React text. If HTML insertion is necessary
 - **Reason:** The code inserts a value through an HTML insertion sink.
 - **Recommendation:** Verify the value's origin and sanitize it before insertion if it can contain untrusted content.
 - **Limitations:** This AI assessment is advisory only. It does not prove that a finding is exploitable or a false positive. Verify it against the source code and application context.
-
-```
+````
 
 How to read the example:
 
@@ -159,4 +157,3 @@ The rules are static pattern checks with limited scope:
 Static analysis can produce false positives and false negatives. A report with no findings does not establish that a repository is secure. Review findings in context and use other testing and review methods appropriate to the application.
 
 AI review has additional limitations: it may return incorrect, incomplete, or irrelevant observations. Redaction of source context before sending it to the provider is best-effort, not a guarantee that all sensitive information is removed. Treat AI output as optional supporting context, never as a security verdict.
-```
