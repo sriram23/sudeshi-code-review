@@ -20,6 +20,7 @@ type CLIDependencies = {
   scanRepository: typeof defaultScanRepository;
   analyze: (files: SourceFile[]) => Finding[];
   reviewEngine?: Pick<ReviewEngineType, 'review'>;
+  now?: () => number;
 };
 
 function writeProgress(message: string): void {
@@ -112,6 +113,7 @@ export async function runCLI(
   }
 
   const absolutePath = resolve(repositoryPath);
+  const now = dependencies.now ?? (() => performance.now());
 
   if (!existsSync(absolutePath)) {
     process.stderr.write('Error: repository path does not exist.\n');
@@ -125,6 +127,7 @@ export async function runCLI(
     return;
   }
 
+  const startTime = now();
   writeProgress('Scanning repository...');
   const filePaths = await dependencies.scanRepository(absolutePath);
 
@@ -160,6 +163,11 @@ export async function runCLI(
       durationMs: 0,
     };
   }
+
+  result = {
+    ...result,
+    durationMs: Math.max(0, now() - startTime),
+  };
 
   writeProgress('Generating report...');
 

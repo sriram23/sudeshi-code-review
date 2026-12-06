@@ -514,6 +514,7 @@ describe('CLI', () => {
       await runCLI([repositoryPath, '--format', 'json'], {
         scanRepository: vi.fn().mockResolvedValue([]),
         analyze: vi.fn().mockReturnValue([]),
+        now: vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(42),
       });
 
       const output = writeOutput.mock.calls
@@ -524,7 +525,7 @@ describe('CLI', () => {
       expect(JSON.parse(output)).toMatchObject({
         findings: [],
         filesScanned: 0,
-        durationMs: 0,
+        durationMs: 32,
       });
     } finally {
       writeOutput.mockRestore();
@@ -589,6 +590,7 @@ describe('CLI', () => {
         {
           scanRepository: vi.fn().mockResolvedValue([]),
           analyze: vi.fn().mockReturnValue([]),
+          now: vi.fn().mockReturnValueOnce(20).mockReturnValueOnce(20),
         },
       );
 
