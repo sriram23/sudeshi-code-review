@@ -4,7 +4,20 @@ Notable user-facing changes are documented here.
 
 ## [Unreleased]
 
-Changes after v1.3.0 will be recorded here.
+Changes after v1.3.1 will be recorded here.
+
+## [1.3.1] - 2026-12-06
+
+### Improvements
+
+- Refined terminal reports with a clearer layout and improved readability.
+- Made scan duration accurate for deterministic-only and AI-assisted reviews.
+- Added CLI progress and completion feedback, with clearer errors and redacted credentials in diagnostics.
+- Added practical usage examples and an annotated sample report covering detection scope and advisory AI assessments.
+
+### Maintenance
+
+- Updated the patched transitive development dependencies `cross-spawn` and `minimatch`.
 
 ## [1.3.0] - 2026-11-30
 
