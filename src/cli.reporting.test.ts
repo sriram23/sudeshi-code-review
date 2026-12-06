@@ -157,6 +157,56 @@ describe('CLI reporting compatibility', () => {
     }
   });
 
+  it('includes source-file reads within the deterministic scan duration', async () => {
+    const repositoryPath = createEmptyRepository();
+    const sourceDirectory = join(repositoryPath, 'src');
+    mkdirSync(sourceDirectory);
+    writeFileSync(join(sourceDirectory, 'example.ts'), 'const answer = 42;');
+
+    const captured = captureOutput(false);
+    const events: string[] = [];
+    let clockReads = 0;
+    const now = vi.fn(() => {
+      clockReads += 1;
+      if (clockReads === 1) {
+        events.push('start');
+        return 200;
+      }
+
+      expect(events).toContain('source-read');
+      events.push('end');
+      return 260;
+    });
+
+    try {
+      await runCLI([repositoryPath, '--format', 'json'], {
+        scanRepository: vi.fn().mockImplementation(async () => {
+          events.push('scan');
+          return ['src/example.ts'];
+        }),
+        analyze: vi.fn().mockImplementation((files) => {
+          expect(files).toEqual([
+            { path: 'src/example.ts', content: 'const answer = 42;' },
+          ]);
+          events.push('source-read');
+          return [];
+        }),
+        now,
+      });
+
+      const report = JSON.parse(captured.getOutput()) as {
+        durationMs: number;
+      };
+
+      expect(report.durationMs).toBe(60);
+      expect(events).toEqual(['start', 'scan', 'source-read', 'end']);
+      expect(now).toHaveBeenCalledTimes(2);
+    } finally {
+      captured.restore();
+      rmSync(repositoryPath, { recursive: true, force: true });
+    }
+  });
+
   it('uses the same timing boundary for AI-assisted scans', async () => {
     const repositoryPath = createEmptyRepository();
     const captured = captureOutput(false);
